@@ -3,8 +3,6 @@ name: Deploy workforce map to GitHub Pages
 on:
   push:
   workflow_dispatch:
-  schedule:
-    - cron: '17 * * * *'
 
 jobs:
   deploy:
@@ -26,8 +24,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@v5
-      - name: Build site and download organizer feeds
-        run: python3 scripts/build_pages.py _site
+      - name: Package the static site
+        run: install -D -t _site index.html workforce-directory.js orientation-events.js pathways-academy-logo.png
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
