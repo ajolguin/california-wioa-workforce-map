@@ -151,6 +151,7 @@
       <section class="results" aria-live="polite">
         <div class="results-head"><h3 id="resultsTitle">All California centers</h3><span class="count" id="resultCount"></span></div>
         <div id="empty" class="empty" hidden></div>
+        <section id="centerDetails" tabindex="-1" aria-label="Selected workforce center" hidden></section>
         <div id="centerList" class="center-list"></div>
         <details class="about">
           <summary>About this map and its data</summary>
@@ -163,6 +164,7 @@
 
     <section class="map-wrap" aria-label="Interactive map of California workforce centers">
       <div id="map"></div>
+      <p id="mapUnavailable" hidden>The map is unavailable. You can still search the directory and open center details.</p>
       <div class="map-legend" aria-hidden="true"><strong>Center type</strong><div class="legend-row"><span class="legend-dot"></span>Comprehensive</div><div class="legend-row"><span class="legend-dot aff"></span>Affiliate</div></div>
     </section>
     <section class="events-view" id="orientations" aria-labelledby="events-heading" hidden>
@@ -201,6 +203,7 @@
     const centerList = document.querySelector('#centerList');
     const resultCount = document.querySelector('#resultCount');
     const resultsTitle = document.querySelector('#resultsTitle');
+    const centerDetails = document.querySelector('#centerDetails');
     const empty = document.querySelector('#empty');
     const counts = Object.fromEntries(COUNTIES.features.map(f => [f.properties.name, 0]));
     CENTERS.forEach(c => counts[c.county] = (counts[c.county] || 0) + 1);
@@ -209,16 +212,23 @@
       const o = document.createElement('option'); o.value = county; o.textContent = `${cleanCounty(county)} (${counts[county]})`; countySelect.append(o);
     });
 
-    const map = L.map('map', {zoomControl:false, minZoom:5, maxZoom:17, preferCanvas:true}).setView([37.3,-119.7],6);
-    L.control.zoom({position:'topright'}).addTo(map);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
-    const californiaBounds = L.latLngBounds([32.2,-124.8],[42.2,-113.8]);
-    map.setMaxBounds(californiaBounds.pad(.25));
+    const mapAvailable = typeof L !== 'undefined' && typeof L.markerClusterGroup === 'function';
+    const map = mapAvailable ? L.map('map', {zoomControl:false, minZoom:5, maxZoom:17, preferCanvas:true}).setView([37.3,-119.7],6) : null;
+    if (map) {
+      L.control.zoom({position:'topright'}).addTo(map);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+      const californiaBounds = L.latLngBounds([32.2,-124.8],[42.2,-113.8]);
+      map.setMaxBounds(californiaBounds.pad(.25));
+    } else {
+      document.querySelector('#map').hidden = true;
+      document.querySelector('.map-legend').hidden = true;
+      document.querySelector('#mapUnavailable').hidden = false;
+    }
 
     let selectedCounty = '';
     let activeId = '';
     const countyLayers = new Map();
-    const countyLayer = L.geoJSON(COUNTIES, {
+    const countyLayer = map ? L.geoJSON(COUNTIES, {
       style: f => countyStyle(f.properties.name),
       onEachFeature: (feature, layer) => {
         const county = feature.properties.name;
@@ -230,36 +240,37 @@
           click: () => selectCounty(county, true)
         });
       }
-    }).addTo(map);
+    }).addTo(map) : null;
 
     function countyStyle(county){
       const active = selectedCounty === county;
       return {color: active ? '#b21b2b' : '#567095', weight:active?3:1, fillColor:active?'#b21b2b':counts[county]?'#8ca9ce':'#d8e1ed', fillOpacity:active?.18:.2};
     }
 
-    const markers = L.markerClusterGroup({
+    const markers = map ? L.markerClusterGroup({
       showCoverageOnHover:false, maxClusterRadius:42, spiderfyOnMaxZoom:true,
       iconCreateFunction: cluster => L.divIcon({html:`<div class="cluster">${cluster.getChildCount()}</div>`,className:'',iconSize:[38,38]})
-    });
+    }) : null;
     const markerById = new Map();
 
     function directions(c){ return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent([c.address,c.address2,c.city,'CA',c.zip].filter(Boolean).join(', '))}`; }
     function popupHtml(c){
-      const addr = [c.address,c.address2,`${c.city}, CA ${c.zip}`].filter(Boolean).join('<br>');
+      const addr = [c.address,c.address2,`${c.city}, CA ${c.zip}`].filter(Boolean).map(esc).join('<br>');
+      const website = /^https?:\/\//i.test(c.website) ? c.website : '';
       const contact = [c.phone ? `<a href="tel:${esc(c.phone.replace(/[^+\d]/g,''))}">${esc(c.phone)}</a>` : '', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : ''].filter(Boolean).join(' · ');
       const youth = c.youthContact ? `<p><strong>Youth contact:</strong> ${esc(c.youthContact)}${c.youthPhone?` · <a href="tel:${esc(c.youthPhone.replace(/[^+\d]/g,''))}">${esc(c.youthPhone)}</a>`:''}</p>` : '';
-      return `<div class="popup"><span class="pill ${c.type==='Affiliate'?'affiliate':''} popup-type">${esc(c.type)}</span><h4>${esc(c.name)}</h4><p>${addr}</p>${contact?`<p>${contact}</p>`:''}${youth}<div class="popup-actions"><a href="${directions(c)}" target="_blank" rel="noopener">Get directions</a>${c.website?`<a class="secondary" href="${esc(c.website)}" target="_blank" rel="noopener">Visit website</a>`:''}</div></div>`;
+      return `<div class="popup"><span class="pill ${c.type==='Affiliate'?'affiliate':''} popup-type">${esc(c.type)}</span><h4>${esc(c.name)}</h4><p>${addr}</p>${contact?`<p>${contact}</p>`:''}${youth}<div class="popup-actions"><a href="${directions(c)}" target="_blank" rel="noopener">Get directions</a>${website?`<a class="secondary" href="${esc(website)}" target="_blank" rel="noopener">Visit website</a>`:''}</div></div>`;
     }
 
-    CENTERS.forEach(c => {
+    if (map) CENTERS.forEach(c => {
       const icon = L.divIcon({className:'',html:`<div class="pin ${c.type==='Affiliate'?'affiliate':''}"><span></span></div>`,iconSize:[20,24],iconAnchor:[10,22],popupAnchor:[0,-20]});
       const marker = L.marker([c.lat,c.lng],{icon,title:c.name,keyboard:true});
       marker.bindTooltip(`<strong>${esc(c.name)}</strong><br>${esc(c.city)} · ${esc(c.type)}`,{direction:'top',offset:[0,-17],className:'center-tip'});
       marker.bindPopup(popupHtml(c),{maxWidth:330});
-      marker.on('click',() => { activeId=c.id; renderList(); });
+      marker.on('click', () => { activeId = c.id; centerDetails.innerHTML = popupHtml(c); renderList(); });
       markerById.set(c.id,marker); markers.addLayer(marker);
     });
-    map.addLayer(markers);
+    if (map) map.addLayer(markers);
 
     function visibleCenters(){
       const q = search.value.trim().toLowerCase();
@@ -268,6 +279,7 @@
 
     function renderList(){
       const list = visibleCenters();
+      centerDetails.hidden = !list.some(center => center.id === activeId);
       resultsTitle.textContent = selectedCounty ? `${cleanCounty(selectedCounty)} County` : (search.value.trim() ? 'Search results' : 'All California centers');
       resultCount.textContent = `${list.length} location${list.length===1?'':'s'}`;
       empty.hidden = list.length > 0;
@@ -297,13 +309,22 @@
     }
 
     function openCenter(id){
-      const c = CENTERS.find(x => x.id===id); const marker = markerById.get(id); if(!c||!marker)return;
-      activeId=id; renderList(); map.flyTo([c.lat,c.lng],Math.max(map.getZoom(),12),{duration:.65});
-      markers.zoomToShowLayer(marker,() => marker.openPopup());
+      const c = CENTERS.find(x => x.id===id);
+      if (!c) return;
+      activeId = id;
+      centerDetails.innerHTML = popupHtml(c);
+      renderList();
+      centerDetails.focus();
+      const marker = markerById.get(id);
+      if (marker) {
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        map.setView([c.lat,c.lng], Math.max(map.getZoom(),12), {animate: !reduceMotion});
+        markers.zoomToShowLayer(marker, () => marker.openPopup());
+      }
     }
 
     function selectCounty(county, fit){
-      map.closePopup(); selectedCounty=county; countySelect.value=county; activeId='';
+      map?.closePopup(); selectedCounty=county; countySelect.value=county; activeId='';
       countyLayers.forEach((layer,name) => layer.setStyle(countyStyle(name)));
       renderList();
       if(fit){ const layer=countyLayers.get(county); if(layer) map.fitBounds(layer.getBounds(),{padding:[36,36],maxZoom:9}); }
@@ -312,9 +333,9 @@
     countySelect.addEventListener('change',() => { if(countySelect.value) selectCounty(countySelect.value,true); else resetMap(); });
     search.addEventListener('input',renderList);
     document.querySelector('#reset').addEventListener('click',resetMap);
-    function resetMap(){ map.closePopup(); selectedCounty=''; activeId=''; search.value=''; countySelect.value=''; countyLayers.forEach((layer,name)=>layer.setStyle(countyStyle(name))); renderList(); map.fitBounds(countyLayer.getBounds(),{padding:[20,20]}); }
+    function resetMap(){ map?.closePopup(); selectedCounty=''; activeId=''; search.value=''; countySelect.value=''; countyLayers.forEach((layer,name)=>layer.setStyle(countyStyle(name))); renderList(); map?.fitBounds(countyLayer.getBounds(),{padding:[20,20]}); }
 
-    renderList(); map.fitBounds(countyLayer.getBounds(),{padding:[20,20]});
+    renderList(); map?.fitBounds(countyLayer.getBounds(),{padding:[20,20]});
   })();
   </script>
   <script src="orientation-events.js" defer></script>
